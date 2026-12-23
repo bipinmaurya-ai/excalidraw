@@ -1,5 +1,9 @@
-import { queryByText, queryByTestId } from "@testing-library/react";
-import { useMemo } from "react";
+import {
+  queryByText,
+  queryByTestId,
+  render as rtlRender,
+} from "@testing-library/react";
+import { StrictMode, useEffect, useMemo, useState } from "react";
 
 import { THEME } from "@excalidraw/common";
 
@@ -10,6 +14,8 @@ import { actionExportWithDarkMode } from "../actions/actionExport";
 import { API } from "./helpers/api";
 import { act, fireEvent, toggleMenu, render, waitFor } from "./test-utils";
 import { GlobalTestState } from "./test-utils";
+
+import type { ExcalidrawImperativeAPI } from "../types";
 
 const { h } = window;
 
@@ -454,5 +460,105 @@ describe("<Excalidraw/>", () => {
     expect(container.querySelector(".excalidraw")).toHaveClass(
       "custom-excalidraw",
     );
+  });
+
+  describe("updateScene during initialization (#7585)", () => {
+    it("should not overwrite elements set via onExcalidrawAPI with empty initialData", async () => {
+      const rect = API.createElement({ type: "rectangle", id: "early-rect" });
+      let apiRef: ExcalidrawImperativeAPI | null = null;
+
+      await render(
+        <Excalidraw
+          onExcalidrawAPI={(api) => {
+            apiRef = api;
+            api?.updateScene({ elements: [rect] });
+          }}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(h.state.isLoading).toBe(false);
+      });
+
+      expect(apiRef!.getSceneElements().map((el) => el.id)).toEqual([
+        "early-rect",
+      ]);
+    });
+
+    it("should not overwrite elements set in useEffect after getting the API", async () => {
+      const rect = API.createElement({ type: "rectangle", id: "effect-rect" });
+      let apiRef: ExcalidrawImperativeAPI | null = null;
+
+      const Wrapper = () => {
+        const [api, setAPI] = useState<ExcalidrawImperativeAPI | null>(null);
+        useEffect(() => {
+          if (api) {
+            apiRef = api;
+            api.updateScene({ elements: [rect] });
+          }
+        }, [api]);
+        return <Excalidraw onExcalidrawAPI={setAPI} />;
+      };
+
+      await render(
+        <StrictMode>
+          <Wrapper />
+        </StrictMode>,
+      );
+
+      await waitFor(() => {
+        expect(apiRef).not.toBeNull();
+        expect(h.state.isLoading).toBe(false);
+      });
+
+      expect(apiRef!.getSceneElements().map((el) => el.id)).toEqual([
+        "effect-rect",
+      ]);
+    });
+
+    it("should not overwrite elements set while async initialData is pending", async () => {
+      const initialRect = API.createElement({
+        type: "rectangle",
+        id: "initial-rect",
+      });
+      const overrideRect = API.createElement({
+        type: "rectangle",
+        id: "override-rect",
+      });
+      let resolveInitial!: (value: { elements: typeof initialRect[] }) => void;
+      const initialData = new Promise<{ elements: typeof initialRect[] }>(
+        (resolve) => {
+          resolveInitial = resolve;
+        },
+      );
+      let apiRef: ExcalidrawImperativeAPI | null = null;
+
+      rtlRender(
+        <Excalidraw
+          initialData={initialData}
+          onExcalidrawAPI={(api) => {
+            apiRef = api;
+            api?.updateScene({ elements: [overrideRect] });
+          }}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(apiRef).not.toBeNull();
+      });
+
+      await act(async () => {
+        resolveInitial({ elements: [initialRect] });
+        await initialData;
+      });
+
+      await waitFor(() => {
+        expect(h.state.isLoading).toBe(false);
+      });
+
+      expect(apiRef!.getSceneElements().map((el) => el.id)).toEqual([
+        "override-rect",
+      ]);
+    });
   });
 });

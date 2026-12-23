@@ -492,6 +492,7 @@ class App extends React.Component<AppProps, AppState> {
   public sessionExportThemeOverride: AppState["theme"] | undefined;
   rc: RoughCanvas;
   unmounted: boolean = false;
+  private hasExternalElementsUpdate = false;
   actionManager: ActionManager;
   editorInterface: EditorInterface = editorInterfaceContextInitialValue;
   private stylesPanelMode: StylesPanelMode = deriveStylesPanelMode(
@@ -3630,6 +3631,9 @@ class App extends React.Component<AppProps, AppState> {
         },
       };
     }
+    if (this.unmounted) {
+      return;
+    }
     const restoredElements = restoreElements(initialData?.elements, null, {
       repairBindings: true,
       deleteInvisibleElements: true,
@@ -3705,6 +3709,12 @@ class App extends React.Component<AppProps, AppState> {
         ...restoredAppState,
         ...getScrollToContentState(restoredElements, viewportAppState),
       };
+    }
+
+    if (this.hasExternalElementsUpdate) {
+      this.setState({ isLoading: false });
+      this.fonts.refreshSceneFonts(this.state.currentItemFontFamily);
+      return;
     }
 
     this.resetStore();
@@ -3972,6 +3982,7 @@ class App extends React.Component<AppProps, AppState> {
     this.imageCache.clear();
     this.resizeObserver?.disconnect();
     this.unmounted = true;
+    this.hasExternalElementsUpdate = false;
     this.text.destroy();
     this.viewport.destroy();
     this.removeEventListeners();
@@ -5022,6 +5033,7 @@ class App extends React.Component<AppProps, AppState> {
       }
 
       if (elements) {
+        this.hasExternalElementsUpdate = true;
         if (animateTransforms) {
           const now = this.ownerWindow.performance.now();
           const duration = this.remoteTransforms.update(
